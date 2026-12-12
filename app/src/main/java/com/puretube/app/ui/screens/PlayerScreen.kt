@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Comment
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ThumbDown
@@ -29,6 +31,7 @@ import androidx.compose.material.icons.outlined.ThumbDown
 import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -55,11 +59,15 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.puretube.app.core.player.ExoPlayerManager
 import com.puretube.app.data.repository.YouTubeRepository
+import com.puretube.app.domain.model.CommentItem
 import com.puretube.app.domain.model.VideoItem
+import com.puretube.app.ui.components.CommentsBottomSheet
 import com.puretube.app.ui.components.VideoCard
 import com.puretube.app.ui.components.VideoPlayerView
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlayerScreen(
     video: VideoItem,
@@ -67,23 +75,64 @@ fun PlayerScreen(
     repository: YouTubeRepository,
     onRelatedVideoClick: (VideoItem) -> Unit,
     onToggleFullscreen: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isInPipMode: Boolean = false,
+    isFullscreen: Boolean = false
 ) {
+    // If in Android Picture-in-Picture mode, render exclusively the video player surface!
+    if (isInPipMode) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+        ) {
+            VideoPlayerView(
+                playerManager = playerManager,
+                onToggleFullscreen = {},
+                isFullscreen = true,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        return
+    }
+
+    // In Fullscreen Landscape Mode, take 100% of the screen with zero distractions!
+    if (isFullscreen) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+        ) {
+            VideoPlayerView(
+                playerManager = playerManager,
+                onToggleFullscreen = onToggleFullscreen,
+                isFullscreen = true,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        return
+    }
+
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    var isLiked by remember { mutableStateOf(false) }
-    var isDisliked by remember { mutableStateOf(false) }
-    var isSaved by remember { mutableStateOf(false) }
-    var isSubscribed by remember { mutableStateOf(false) }
     var isDescriptionExpanded by remember { mutableStateOf(false) }
     var isAudioOnlyMode by remember { mutableStateOf(false) }
+    var showCommentsSheet by remember { mutableStateOf(false) }
 
+    val uiState by playerManager.uiState.collectAsState()
     val relatedVideos by repository.getHomeFeed().collectAsState(initial = emptyList())
     val isSavedInDb by repository.isVideoSaved(video.id).collectAsState(initial = false)
+    val interaction by repository.getVideoInteraction(video.id).collectAsState(initial = null)
+    val isSubscribed by repository.isChannelSubscribed(video.channelId).collectAsState(initial = false)
+    val fetchedComments by repository.getComments(video.id).collectAsState(initial = emptyList())
+    val localComments = remember(video.id) { mutableStateListOf<CommentItem>() }
 
-    LaunchedEffect(isSavedInDb) {
-        isSaved = isSavedInDb
+    val allComments = remember(fetchedComments, localComments.toList()) {
+        localComments + fetchedComments
     }
+
+    val isLiked = interaction?.isLiked == true
+    val isDisliked = interaction?.isDisliked == true
 
     // Load stream and record watch history
     LaunchedEffect(video.id) {
@@ -99,6 +148,20 @@ fun PlayerScreen(
         }
     }
 
+    // Continuously update watch progress position in Room DB
+    LaunchedEffect(video.id, uiState.isPlaying) {
+        while (uiState.isPlaying) {
+            delay(3000)
+            if (uiState.currentPositionMillis > 0) {
+                repository.updateWatchHistoryPosition(
+                    videoId = video.id,
+                    positionMillis = uiState.currentPositionMillis,
+                    durationMillis = uiState.durationMillis
+                )
+            }
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -107,7 +170,11 @@ fun PlayerScreen(
         // 1. Sticky Video Player
         VideoPlayerView(
             playerManager = playerManager,
-            onToggleFullscreen = onToggleFullscreen
+            onToggleFullscreen = onToggleFullscreen,
+            isFullscreen = false,
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
         )
 
         // 2. Video Details & Related Videos (Scrollable)
@@ -172,30 +239,19 @@ fun PlayerScreen(
                         .padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (!video.channelAvatarUrl.isNullOrBlank()) {
-                        AsyncImage(
-                            model = video.channelAvatarUrl,
-                            contentDescription = null,
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape),
-                            contentScale = ContentScale.Crop
-                        )
+                    val avatarModel = if (!video.channelAvatarUrl.isNullOrBlank()) {
+                        video.channelAvatarUrl
                     } else {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primaryContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = video.channelTitle.take(1),
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                        }
+                        "https://ui-avatars.com/api/?name=${java.net.URLEncoder.encode(video.channelTitle.ifBlank { "Channel" }, "UTF-8")}&background=E53935&color=fff&bold=true&rounded=true"
                     }
+                    AsyncImage(
+                        model = avatarModel,
+                        contentDescription = video.channelTitle,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape),
+                        contentScale = ContentScale.Crop
+                    )
 
                     Spacer(modifier = Modifier.width(10.dp))
 
@@ -215,7 +271,15 @@ fun PlayerScreen(
                     }
 
                     Button(
-                        onClick = { isSubscribed = !isSubscribed },
+                        onClick = {
+                            coroutineScope.launch {
+                                repository.toggleSubscription(
+                                    channelId = video.channelId.ifBlank { "ch_${video.channelTitle}" },
+                                    channelTitle = video.channelTitle,
+                                    avatarUrl = video.channelAvatarUrl
+                                )
+                            }
+                        },
                         colors = ButtonDefaults.buttonColors(
                             containerColor = if (isSubscribed) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.primary
                         ),
@@ -249,8 +313,9 @@ fun PlayerScreen(
                             Row(
                                 modifier = Modifier
                                     .clickable {
-                                        isLiked = !isLiked
-                                        if (isLiked) isDisliked = false
+                                        coroutineScope.launch {
+                                            repository.setLiked(video.id, !isLiked)
+                                        }
                                     }
                                     .padding(horizontal = 6.dp, vertical = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -274,8 +339,9 @@ fun PlayerScreen(
                                 modifier = Modifier
                                     .size(18.dp)
                                     .clickable {
-                                        isDisliked = !isDisliked
-                                        if (isDisliked) isLiked = false
+                                        coroutineScope.launch {
+                                            repository.setDisliked(video.id, !isDisliked)
+                                        }
                                     }
                             )
                         }
@@ -311,7 +377,6 @@ fun PlayerScreen(
                         modifier = Modifier.clickable {
                             coroutineScope.launch {
                                 repository.toggleSaveVideo(video, isLiked)
-                                isSaved = !isSaved
                             }
                         }
                     ) {
@@ -320,13 +385,13 @@ fun PlayerScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                imageVector = if (isSaved) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                                imageVector = if (isSavedInDb) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
                                 contentDescription = "Save",
-                                tint = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = if (isSavedInDb) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text(if (isSaved) "Saved" else "Save", fontSize = 12.sp)
+                            Text(if (isSavedInDb) "Saved" else "Save", fontSize = 12.sp)
                         }
                     }
 
@@ -357,12 +422,14 @@ fun PlayerScreen(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // YouTube Comments Preview Card
+                // Interactive YouTube Comments Preview Card
+                val topComment = allComments.firstOrNull()
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                        .clickable { showCommentsSheet = true }
                         .padding(12.dp)
                 ) {
                     Column {
@@ -380,37 +447,62 @@ fun PlayerScreen(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "4.2K",
+                                    text = "${allComments.size}",
                                     fontSize = 12.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                            Text(
+                                text = "View all",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
 
                         Spacer(modifier = Modifier.height(8.dp))
 
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(24.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primaryContainer),
-                                contentAlignment = Alignment.Center
-                            ) {
+                        if (topComment != null) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (!topComment.authorAvatarUrl.isNullOrBlank()) {
+                                    AsyncImage(
+                                        model = topComment.authorAvatarUrl,
+                                        contentDescription = null,
+                                        modifier = Modifier
+                                            .size(24.dp)
+                                            .clip(CircleShape),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(24.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primaryContainer),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = topComment.authorName.take(1),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "P",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    text = topComment.text,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            Spacer(modifier = Modifier.width(8.dp))
+                        } else {
                             Text(
-                                text = "PureTube is amazing! No Shorts, no clutter, and 100% full-length content.",
+                                text = "Add a comment...",
                                 fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                             )
                         }
                     }
@@ -440,5 +532,25 @@ fun PlayerScreen(
                 )
             }
         }
+    }
+
+    // Draggable Comments Modal Bottom Sheet
+    if (showCommentsSheet) {
+        CommentsBottomSheet(
+            comments = allComments,
+            isLoading = fetchedComments.isEmpty() && localComments.isEmpty(),
+            onDismissRequest = { showCommentsSheet = false },
+            onAddComment = { newText ->
+                val newComment = CommentItem(
+                    id = "local_${System.currentTimeMillis()}",
+                    videoId = video.id,
+                    authorName = "You",
+                    text = newText,
+                    publishedAtFormatted = "Just now",
+                    likeCountFormatted = "0"
+                )
+                localComments.add(0, newComment)
+            }
+        )
     }
 }

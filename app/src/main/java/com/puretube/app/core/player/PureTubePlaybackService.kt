@@ -5,13 +5,11 @@ import android.app.NotificationManager
 import android.content.Intent
 import android.os.Build
 import androidx.annotation.OptIn
-import androidx.core.app.NotificationCompat
-import androidx.media3.common.AudioAttributes
-import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.puretube.app.PureTubeApplication
 
 /**
  * AndroidX Media3 Playback Service supporting continuous background playback,
@@ -32,15 +30,8 @@ class PureTubePlaybackService : MediaSessionService() {
         super.onCreate()
         createNotificationChannel()
 
-        val audioAttributes = AudioAttributes.Builder()
-            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-            .setUsage(C.USAGE_MEDIA)
-            .build()
-
-        player = ExoPlayer.Builder(this)
-            .setAudioAttributes(audioAttributes, true)
-            .setHandleAudioBecomingNoisy(true)
-            .build()
+        val app = applicationContext as? PureTubeApplication
+        player = app?.playerManager?.player ?: ExoPlayer.Builder(this).build()
 
         mediaSession = MediaSession.Builder(this, player)
             .setId("PureTubeMediaSession")
@@ -52,15 +43,14 @@ class PureTubePlaybackService : MediaSessionService() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        val player = mediaSession?.player
-        if (player == null || !player.playWhenReady || player.mediaItemCount == 0) {
+        val activePlayer = mediaSession?.player
+        if (activePlayer == null || !activePlayer.playWhenReady || activePlayer.mediaItemCount == 0) {
             stopSelf()
         }
     }
 
     override fun onDestroy() {
         mediaSession?.run {
-            player.release()
             release()
             mediaSession = null
         }

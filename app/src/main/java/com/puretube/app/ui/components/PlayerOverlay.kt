@@ -8,13 +8,13 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,10 +26,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.ClosedCaptionDisabled
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
@@ -53,14 +57,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -69,6 +70,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -89,20 +91,20 @@ import com.puretube.app.core.player.PlayerEngineMode
 import com.puretube.app.domain.model.VideoQuality
 import kotlinx.coroutines.delay
 
-
 @OptIn(UnstableApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun VideoPlayerView(
     playerManager: ExoPlayerManager,
     onToggleFullscreen: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isFullscreen: Boolean = false
 ) {
     val uiState by playerManager.uiState.collectAsState()
     var controlsVisible by remember { mutableStateOf(true) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var activeSubSheet by remember { mutableStateOf<SettingsSubSheet?>(null) }
 
-    // Auto-hide controls after 4 seconds
+    // Auto-hide controls after 4 seconds of playback
     LaunchedEffect(controlsVisible, uiState.isPlaying) {
         if (controlsVisible && uiState.isPlaying && !uiState.touchControlsLocked) {
             delay(4000)
@@ -112,8 +114,6 @@ fun VideoPlayerView(
 
     Box(
         modifier = modifier
-            .fillMaxWidth()
-            .aspectRatio(16f / 9f)
             .background(Color.Black)
             .pointerInput(uiState.touchControlsLocked) {
                 detectTapGestures(
@@ -133,7 +133,7 @@ fun VideoPlayerView(
                 )
             }
     ) {
-        // Player Surface: Dual-Engine Support (Official YouTube Player vs ExoPlayer)
+        // Player Surface: Dual-Engine Support
         if (uiState.playerEngineMode == PlayerEngineMode.YOUTUBE_PLAYER) {
             AndroidView(
                 factory = { context ->
@@ -145,18 +145,18 @@ fun VideoPlayerView(
                         )
                     }
                     val options = IFramePlayerOptions.Builder(context)
-                        .controls(1) // Full native YouTube player controls (scrub bar, captions, quality, speed, fullscreen)
+                        .controls(0) // Hide YouTube's internal controls so PureTube's controls control playback seamlessly
                         .rel(0)
                         .ivLoadPolicy(3)
                         .ccLoadPolicy(1)
-                        .fullscreen(1)
+                        .fullscreen(0)
                         .build()
 
                     ytpView.initialize(object : AbstractYouTubePlayerListener() {
                         override fun onReady(youTubePlayer: YouTubePlayer) {
                             playerManager.attachYouTubePlayer(youTubePlayer)
                             if (uiState.videoId.isNotBlank()) {
-                                youTubePlayer.loadVideo(uiState.videoId, 0f)
+                                youTubePlayer.loadVideo(uiState.videoId, uiState.currentPositionMillis / 1000f)
                             }
                         }
 
@@ -185,38 +185,13 @@ fun VideoPlayerView(
 
                     ytpView
                 },
-                update = { ytpView ->
+                update = {
                     if (uiState.videoId.isNotBlank()) {
-                        playerManager.loadVideoInYouTubePlayer(uiState.videoId)
+                        playerManager.loadVideoInYouTubePlayer(uiState.videoId, uiState.currentPositionMillis / 1000f)
                     }
                 },
                 modifier = Modifier.fillMaxSize()
             )
-
-            // PureTube Settings Gear Button (Top right overlay for sleep timer, stats, etc.)
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(8.dp)
-            ) {
-                IconButton(
-                    onClick = {
-                        showSettingsSheet = true
-                        activeSubSheet = null
-                    },
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .size(36.dp)
-                        .background(Color.Black.copy(alpha = 0.55f), CircleShape)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Settings,
-                        contentDescription = "PureTube Settings",
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
         } else {
             AndroidView(
                 factory = { context ->
@@ -254,7 +229,7 @@ fun VideoPlayerView(
                     modifier = Modifier.padding(16.dp)
                 ) {
                     Text(
-                        text = "Playback Error",
+                        text = "Playback Note",
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.error,
                         fontSize = 15.sp
@@ -269,13 +244,19 @@ fun VideoPlayerView(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = {
-                                playerManager.setPlayerEngineMode(PlayerEngineMode.YOUTUBE_PLAYER)
+                                playerManager.setPlayerEngineMode(
+                                    if (uiState.playerEngineMode == PlayerEngineMode.YOUTUBE_PLAYER) {
+                                        PlayerEngineMode.NATIVE_EXOPLAYER
+                                    } else {
+                                        PlayerEngineMode.YOUTUBE_PLAYER
+                                    }
+                                )
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
                         ) {
                             Icon(imageVector = Icons.Default.Tv, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Switch to YouTube Player", fontSize = 12.sp)
+                            Text("Switch Player Engine", fontSize = 12.sp)
                         }
 
                         Button(
@@ -326,7 +307,7 @@ fun VideoPlayerView(
                 }
             }
         } else {
-            // Standard Official YouTube Overlay Controls
+            // Unified Transport & Overlay Controls (APPEAR AND DISAPPEAR TOGETHER!)
             AnimatedVisibility(
                 visible = controlsVisible,
                 enter = fadeIn(),
@@ -374,7 +355,7 @@ fun VideoPlayerView(
                             )
                         }
 
-                        // Settings (Gear icon)
+                        // Settings Gear Icon (Synchronized with controls auto-hide!)
                         IconButton(onClick = {
                             showSettingsSheet = true
                             activeSubSheet = null
@@ -438,30 +419,27 @@ fun VideoPlayerView(
                         }
                     }
 
-                    // Bottom Bar: Elapsed / Duration, Seekbar, Fullscreen
+                    // Bottom Bar: Sleek Minimized Timeline Bar + Timers + Fullscreen Toggle
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .align(Alignment.BottomCenter)
-                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                            .padding(horizontal = 12.dp, vertical = 2.dp)
                     ) {
-                        Slider(
-                            value = if (uiState.durationMillis > 0) {
-                                (uiState.currentPositionMillis.toFloat() / uiState.durationMillis).coerceIn(0f, 1f)
-                            } else 0f,
-                            onValueChange = { fraction ->
-                                val target = (fraction * uiState.durationMillis).toLong()
-                                playerManager.seekTo(target)
-                            },
-                            colors = SliderDefaults.colors(
-                                thumbColor = MaterialTheme.colorScheme.primary,
-                                activeTrackColor = MaterialTheme.colorScheme.primary,
-                                inactiveTrackColor = Color.White.copy(alpha = 0.4f)
-                            )
+                        // Minimized, highly responsive custom YouTube Timeline Scrubber
+                        SleekTimelineBar(
+                            currentPositionMillis = uiState.currentPositionMillis,
+                            durationMillis = uiState.durationMillis,
+                            bufferedPositionMillis = uiState.bufferedPositionMillis,
+                            onSeek = { targetMillis ->
+                                playerManager.seekTo(targetMillis)
+                            }
                         )
 
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 2.dp, bottom = 4.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -475,7 +453,7 @@ fun VideoPlayerView(
                                 if (uiState.currentQuality.isNotBlank()) {
                                     Text(
                                         text = " • ${uiState.currentQuality}",
-                                        color = Color.White.copy(alpha = 0.8f),
+                                        color = Color.White.copy(alpha = 0.75f),
                                         fontSize = 11.sp
                                     )
                                 }
@@ -489,10 +467,14 @@ fun VideoPlayerView(
                                 }
                             }
 
-                            IconButton(onClick = onToggleFullscreen) {
+                            // Fullscreen Toggle Button (Toggles between Fullscreen and FullscreenExit!)
+                            IconButton(
+                                onClick = onToggleFullscreen,
+                                modifier = Modifier.size(36.dp)
+                            ) {
                                 Icon(
-                                    imageVector = Icons.Default.Fullscreen,
-                                    contentDescription = "Toggle Fullscreen",
+                                    imageVector = if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                                    contentDescription = if (isFullscreen) "Exit Fullscreen" else "Enter Fullscreen",
                                     tint = Color.White
                                 )
                             }
@@ -503,7 +485,7 @@ fun VideoPlayerView(
         }
     }
 
-    // YouTube-style Settings Bottom Sheet
+    // Professional YouTube-Style Settings Bottom Sheet
     if (showSettingsSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
@@ -512,13 +494,15 @@ fun VideoPlayerView(
                 activeSubSheet = null
             },
             sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.surface
+            containerColor = MaterialTheme.colorScheme.surface,
+            tonalElevation = 8.dp
         ) {
             when (activeSubSheet) {
                 SettingsSubSheet.QUALITY -> {
                     QualitySelectionSheet(
                         currentQuality = uiState.currentQuality,
                         availableQualities = uiState.availableQualities,
+                        onBack = { activeSubSheet = null },
                         onQualitySelect = { quality ->
                             playerManager.switchQuality(quality)
                             showSettingsSheet = false
@@ -529,6 +513,7 @@ fun VideoPlayerView(
                 SettingsSubSheet.SPEED -> {
                     SpeedSelectionSheet(
                         currentSpeed = uiState.playbackSpeed,
+                        onBack = { activeSubSheet = null },
                         onSpeedSelect = { speed ->
                             playerManager.setPlaybackSpeed(speed)
                             showSettingsSheet = false
@@ -539,6 +524,7 @@ fun VideoPlayerView(
                 SettingsSubSheet.SLEEP_TIMER -> {
                     SleepTimerSheet(
                         currentTimerMinutes = uiState.sleepTimerMinutes,
+                        onBack = { activeSubSheet = null },
                         onTimerSelect = { minutes ->
                             playerManager.setSleepTimer(minutes)
                             showSettingsSheet = false
@@ -570,6 +556,106 @@ fun VideoPlayerView(
     }
 }
 
+/**
+ * Minimized, ultra-responsive custom timeline seekbar taking minimal vertical space.
+ */
+@Composable
+fun SleekTimelineBar(
+    currentPositionMillis: Long,
+    durationMillis: Long,
+    bufferedPositionMillis: Long,
+    onSeek: (Long) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var isDragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableStateOf(0f) }
+
+    val currentFraction = if (durationMillis > 0) {
+        (currentPositionMillis.toFloat() / durationMillis).coerceIn(0f, 1f)
+    } else 0f
+
+    val displayFraction = if (isDragging) dragFraction else currentFraction
+    val bufferedFraction = if (durationMillis > 0) {
+        (bufferedPositionMillis.toFloat() / durationMillis).coerceIn(0f, 1f)
+    } else 0f
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(20.dp)
+            .pointerInput(durationMillis) {
+                detectTapGestures { offset ->
+                    val fraction = (offset.x / size.width).coerceIn(0f, 1f)
+                    val target = (fraction * durationMillis).toLong()
+                    onSeek(target)
+                }
+            }
+            .pointerInput(durationMillis) {
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        isDragging = true
+                        dragFraction = (offset.x / size.width).coerceIn(0f, 1f)
+                    },
+                    onDragEnd = {
+                        isDragging = false
+                        val target = (dragFraction * durationMillis).toLong()
+                        onSeek(target)
+                    },
+                    onDragCancel = {
+                        isDragging = false
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        dragFraction = (change.position.x / size.width).coerceIn(0f, 1f)
+                    }
+                )
+            },
+        contentAlignment = Alignment.CenterStart
+    ) {
+        // Track Background
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(if (isDragging) 4.dp else 2.5.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(Color.White.copy(alpha = 0.25f))
+        )
+
+        // Buffered Track
+        if (bufferedFraction > 0f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(bufferedFraction)
+                    .height(if (isDragging) 4.dp else 2.5.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(Color.White.copy(alpha = 0.45f))
+            )
+        }
+
+        // Active Played Track (PureTube Red)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(displayFraction)
+                .height(if (isDragging) 4.dp else 2.5.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(MaterialTheme.colorScheme.primary)
+        )
+
+        // Minimalist Thumb Indicator (YouTube Style)
+        Box(
+            modifier = Modifier.fillMaxWidth(displayFraction)
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .size(if (isDragging) 14.dp else 10.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary)
+            )
+        }
+    }
+}
+
 enum class SettingsSubSheet {
     QUALITY,
     SPEED,
@@ -591,15 +677,27 @@ fun MainSettingsMenu(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = 24.dp)
+            .padding(bottom = 28.dp)
     ) {
+        // Drag indicator handle
+        Box(
+            modifier = Modifier
+                .padding(top = 4.dp, bottom = 12.dp)
+                .size(width = 36.dp, height = 4.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                .align(Alignment.CenterHorizontally)
+        )
+
         Text(
             text = "Playback Settings",
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
         )
-        HorizontalDivider()
+        Spacer(modifier = Modifier.height(6.dp))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.15f))
+        Spacer(modifier = Modifier.height(6.dp))
 
         // 1. Video Quality
         SettingsMenuItem(
@@ -621,7 +719,7 @@ fun MainSettingsMenu(
         SettingsMenuItem(
             icon = if (uiState.playerEngineMode == PlayerEngineMode.YOUTUBE_PLAYER) Icons.Default.Tv else Icons.Default.Videocam,
             title = "Player Engine",
-            subtitle = if (uiState.playerEngineMode == PlayerEngineMode.YOUTUBE_PLAYER) "YouTube Player (Official 100% Stream)" else "Media3 ExoPlayer",
+            subtitle = if (uiState.playerEngineMode == PlayerEngineMode.YOUTUBE_PLAYER) "YouTube Player (Official Stream)" else "Media3 ExoPlayer",
             onClick = {
                 val nextMode = if (uiState.playerEngineMode == PlayerEngineMode.YOUTUBE_PLAYER) {
                     PlayerEngineMode.NATIVE_EXOPLAYER
@@ -678,6 +776,7 @@ fun MainSettingsMenu(
 fun QualitySelectionSheet(
     currentQuality: String,
     availableQualities: List<VideoQuality>,
+    onBack: () -> Unit,
     onQualitySelect: (VideoQuality) -> Unit
 ) {
     val qualities = availableQualities.ifEmpty {
@@ -693,18 +792,28 @@ fun QualitySelectionSheet(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = 24.dp)
+            .padding(bottom = 28.dp)
     ) {
-        Text(
-            text = "Select Quality",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-        )
-        HorizontalDivider()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            }
+            Text(
+                text = "Select Quality",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.15f))
 
         LazyColumn {
             items(qualities) { q ->
+                val isSelected = q.label == currentQuality
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -716,14 +825,15 @@ fun QualitySelectionSheet(
                     Text(
                         text = q.label,
                         style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = if (q.label == currentQuality) FontWeight.Bold else FontWeight.Normal,
-                        color = if (q.label == currentQuality) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                     )
-                    if (q.label == currentQuality) {
-                        Text(
-                            text = "✓",
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Bold
+                    if (isSelected) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = "Selected",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
@@ -735,24 +845,35 @@ fun QualitySelectionSheet(
 @Composable
 fun SpeedSelectionSheet(
     currentSpeed: Float,
+    onBack: () -> Unit,
     onSpeedSelect: (Float) -> Unit
 ) {
     val speeds = listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = 24.dp)
+            .padding(bottom = 28.dp)
     ) {
-        Text(
-            text = "Playback Speed",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-        )
-        HorizontalDivider()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            }
+            Text(
+                text = "Playback Speed",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.15f))
 
         LazyColumn {
             items(speeds) { s ->
+                val isSelected = s == currentSpeed
                 val label = if (s == 1.0f) "Normal (1.0x)" else "${s}x"
                 Row(
                     modifier = Modifier
@@ -765,14 +886,15 @@ fun SpeedSelectionSheet(
                     Text(
                         text = label,
                         style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = if (s == currentSpeed) FontWeight.Bold else FontWeight.Normal,
-                        color = if (s == currentSpeed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                     )
-                    if (s == currentSpeed) {
-                        Text(
-                            text = "✓",
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Bold
+                    if (isSelected) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = "Selected",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
@@ -784,23 +906,34 @@ fun SpeedSelectionSheet(
 @Composable
 fun SleepTimerSheet(
     currentTimerMinutes: Int,
+    onBack: () -> Unit,
     onTimerSelect: (Int) -> Unit
 ) {
     val options = listOf(0 to "Off", 10 to "10 minutes", 15 to "15 minutes", 30 to "30 minutes", 45 to "45 minutes", 60 to "60 minutes")
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = 24.dp)
+            .padding(bottom = 28.dp)
     ) {
-        Text(
-            text = "Sleep Timer",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-        )
-        HorizontalDivider()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            }
+            Text(
+                text = "Sleep Timer",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.15f))
 
         options.forEach { (mins, label) ->
+            val isSelected = mins == currentTimerMinutes
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -812,16 +945,25 @@ fun SleepTimerSheet(
                 Text(
                     text = label,
                     style = MaterialTheme.typography.bodyLarge,
-                    color = if (mins == currentTimerMinutes) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                 )
-                if (mins == currentTimerMinutes) {
-                    Text("✓", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                if (isSelected) {
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = "Selected",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             }
         }
     }
 }
 
+/**
+ * Premium, polished Settings Row Item with circular badge icon and chevron navigation.
+ */
 @Composable
 fun SettingsMenuItem(
     icon: ImageVector,
@@ -833,19 +975,59 @@ fun SettingsMenuItem(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(imageVector = icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(modifier = Modifier.width(16.dp))
-            Text(text = title, style = MaterialTheme.typography.bodyLarge)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.weight(1f)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(14.dp))
+            Column {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (subtitle.isNotBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
         }
-        Text(text = subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+            modifier = Modifier.size(18.dp)
+        )
     }
 }
 
+/**
+ * Premium, polished Settings Toggle Row with custom styled high-contrast Material 3 Switch.
+ */
 @Composable
 fun SettingsToggleItem(
     icon: ImageVector,
@@ -856,20 +1038,50 @@ fun SettingsToggleItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 8.dp),
+            .clickable { onCheckedChange(!isChecked) }
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(imageVector = icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(modifier = Modifier.width(16.dp))
-            Text(text = title, style = MaterialTheme.typography.bodyLarge)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.weight(1f)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (isChecked) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
+                        else MaterialTheme.colorScheme.surfaceVariant
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (isChecked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(14.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
         }
+
         Switch(
             checked = isChecked,
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = MaterialTheme.colorScheme.primary
+                checkedThumbColor = Color.White,
+                checkedTrackColor = MaterialTheme.colorScheme.primary,
+                uncheckedThumbColor = Color.White.copy(alpha = 0.85f),
+                uncheckedTrackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+                uncheckedBorderColor = Color.Transparent
             )
         )
     }

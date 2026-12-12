@@ -21,9 +21,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material3.AlertDialog
@@ -35,6 +37,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -64,6 +68,7 @@ import com.puretube.app.core.security.AuthResult
 import com.puretube.app.core.security.GoogleAuthManager
 import com.puretube.app.data.repository.YouTubeRepository
 import com.puretube.app.domain.model.VideoItem
+import com.puretube.app.ui.components.GoogleSignInDialog
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -74,14 +79,12 @@ fun LibraryScreen(
     onVideoClick: (VideoItem) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     var currentUser by remember { mutableStateOf(authManager.getCurrentUser()) }
     var authError by remember { mutableStateOf<String?>(null) }
-    var isLoadingAuth by remember { mutableStateOf(false) }
 
-    var showQuickSignInDialog by remember { mutableStateOf(false) }
-    var showConfigDialog by remember { mutableStateOf(false) }
+    var showGoogleSignInDialog by remember { mutableStateOf(false) }
+    var isSyncing by remember { mutableStateOf(false) }
 
     val watchHistory by repository.getWatchHistory().collectAsState(initial = emptyList())
     val savedVideos by repository.getSavedVideos().collectAsState(initial = emptyList())
@@ -168,7 +171,7 @@ fun LibraryScreen(
                                         fontSize = 16.sp
                                     )
                                     Text(
-                                        text = "Sign in via Android Credential Manager or Quick Setup",
+                                        text = "Sign in with your Google account to sync subscriptions & history",
                                         fontSize = 12.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
                                     )
@@ -179,88 +182,75 @@ fun LibraryScreen(
                         Spacer(modifier = Modifier.height(14.dp))
 
                         if (currentUser != null) {
-                            OutlinedButton(
-                                onClick = {
-                                    coroutineScope.launch {
-                                        authManager.signOut()
-                                        currentUser = null
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("Sign Out")
-                            }
-                        } else {
-                            // Primary Sign In Button (Credential Manager)
-                            Button(
-                                onClick = {
-                                    isLoadingAuth = true
-                                    authError = null
-                                    coroutineScope.launch {
-                                        when (val result = authManager.signIn(context)) {
-                                            is AuthResult.Success -> {
-                                                currentUser = result.profile
-                                                isLoadingAuth = false
-                                            }
-                                            is AuthResult.Error -> {
-                                                authError = result.message
-                                                isLoadingAuth = false
-                                            }
-                                            is AuthResult.Cancelled -> {
-                                                isLoadingAuth = false
-                                            }
-                                        }
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.primary
-                                ),
-                                enabled = !isLoadingAuth
-                            ) {
-                                if (isLoadingAuth) {
-                                    CircularProgressIndicator(
-                                        color = Color.White,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Default.Lock,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Sign In with Google (Credential Manager)")
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(8.dp))
-
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                // Quick Sign In Option
-                                OutlinedButton(
-                                    onClick = { showQuickSignInDialog = true },
-                                    modifier = Modifier.weight(1f)
+                                Button(
+                                    onClick = {
+                                        coroutineScope.launch {
+                                            isSyncing = true
+                                            repository.syncUserData()
+                                            isSyncing = false
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1.1f),
+                                    enabled = !isSyncing,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.primary
+                                    )
                                 ) {
-                                    Text("Quick Sign In", fontSize = 12.sp)
+                                    if (isSyncing) {
+                                        CircularProgressIndicator(
+                                            color = Color.White,
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Syncing...", fontSize = 12.sp)
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Default.Refresh,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Sync Account Data", fontSize = 12.sp)
+                                    }
                                 }
 
-                                // Configure Client ID & API Key Option
                                 OutlinedButton(
-                                    onClick = { showConfigDialog = true },
-                                    modifier = Modifier.weight(1f)
+                                    onClick = {
+                                        coroutineScope.launch {
+                                            authManager.signOut()
+                                            repository.clearUserData()
+                                            currentUser = null
+                                        }
+                                    },
+                                    modifier = Modifier.weight(0.7f)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Key,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("API Keys", fontSize = 12.sp)
+                                    Text("Sign Out", fontSize = 12.sp)
                                 }
+                            }
+                        } else {
+                            // Primary and only Sign In Button: Authentic Google Sign In
+                            Button(
+                                onClick = {
+                                    authError = null
+                                    showGoogleSignInDialog = true
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary
+                                )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Lock,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Sign In with Google", fontWeight = FontWeight.Bold)
                             }
                         }
 
@@ -409,11 +399,27 @@ fun LibraryScreen(
                     }
 
                     if (watchHistory.isNotEmpty()) {
-                        Text(
-                            text = "${watchHistory.size} videos",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "${watchHistory.size} videos",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            TextButton(
+                                onClick = {
+                                    coroutineScope.launch {
+                                        repository.clearWatchHistory()
+                                    }
+                                }
+                            ) {
+                                Text(
+                                    text = "Clear All",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -440,7 +446,7 @@ fun LibraryScreen(
                                         channelId = "",
                                         channelTitle = historyItem.channelTitle,
                                         thumbnailUrl = historyItem.thumbnailUrl,
-                                        durationSeconds = 0,
+                                        durationSeconds = if (historyItem.durationMillis > 0) historyItem.durationMillis / 1000 else 0,
                                         durationFormatted = historyItem.durationFormatted
                                     )
                                 )
@@ -448,14 +454,31 @@ fun LibraryScreen(
                             .padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        AsyncImage(
-                            model = historyItem.thumbnailUrl,
-                            contentDescription = historyItem.title,
+                        Box(
                             modifier = Modifier
                                 .size(width = 110.dp, height = 65.dp)
-                                .clip(RoundedCornerShape(6.dp)),
-                            contentScale = ContentScale.Crop
-                        )
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color.Black)
+                        ) {
+                            AsyncImage(
+                                model = historyItem.thumbnailUrl,
+                                contentDescription = historyItem.title,
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop
+                            )
+                            if (historyItem.durationMillis > 0 && historyItem.playbackPositionMillis > 0) {
+                                val progress = (historyItem.playbackPositionMillis.toFloat() / historyItem.durationMillis).coerceIn(0f, 1f)
+                                LinearProgressIndicator(
+                                    progress = { progress },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(3.dp)
+                                        .align(Alignment.BottomCenter),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    trackColor = Color.Black.copy(alpha = 0.5f)
+                                )
+                            }
+                        }
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -470,121 +493,49 @@ fun LibraryScreen(
                                 color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
                             )
                         }
+                        IconButton(
+                            onClick = {
+                                coroutineScope.launch {
+                                    repository.deleteWatchHistoryItem(historyItem.videoId)
+                                }
+                            },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DeleteOutline,
+                                contentDescription = "Remove from history",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }
         }
     }
 
-    // Quick Sign-In Dialog
-    if (showQuickSignInDialog) {
-        var inputName by remember { mutableStateOf("Shivanshu Bisht") }
-        var inputEmail by remember { mutableStateOf("bishtshivanshu@gmail.com") }
-
-        AlertDialog(
-            onDismissRequest = { showQuickSignInDialog = false },
-            title = { Text("Quick Google Account Sign In") },
-            text = {
-                Column {
-                    Text(
-                        text = "Instantly connect your account with Android Keystore AES-256 GCM encryption.",
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = inputName,
-                        onValueChange = { inputName = it },
-                        label = { Text("Display Name") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = inputEmail,
-                        onValueChange = { inputEmail = it },
-                        label = { Text("Google Account Email") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val result = authManager.signInWithCustomProfile(
-                            name = inputName,
-                            email = inputEmail
-                        )
-                        if (result is AuthResult.Success) {
-                            currentUser = result.profile
-                            authError = null
-                        }
-                        showQuickSignInDialog = false
+    // Authentic Google Sign-In Dialog (Password, 2FA, Session Cookie sync)
+    if (showGoogleSignInDialog) {
+        GoogleSignInDialog(
+            onDismissRequest = { showGoogleSignInDialog = false },
+            onLoginSuccess = { email, displayName, avatarUrl, cookies ->
+                val result = authManager.onGoogleWebLoginSuccess(
+                    email = email,
+                    displayName = displayName,
+                    avatarUrl = avatarUrl,
+                    cookies = cookies
+                )
+                if (result is AuthResult.Success) {
+                    currentUser = result.profile
+                    authError = null
+                    // Immediately sync subscribed channels, watch history, and recommendations
+                    coroutineScope.launch {
+                        isSyncing = true
+                        repository.syncUserData()
+                        isSyncing = false
                     }
-                ) {
-                    Text("Sign In")
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { showQuickSignInDialog = false }) {
-                    Text("Cancel")
-                }
-            }
-        )
-    }
-
-    // Configure Web Client ID & API Key Dialog
-    if (showConfigDialog) {
-        var inputClientId by remember { mutableStateOf(authManager.getActiveWebClientId() ?: "") }
-        var inputApiKey by remember { mutableStateOf(authManager.getCustomApiKey() ?: "") }
-
-        AlertDialog(
-            onDismissRequest = { showConfigDialog = false },
-            title = { Text("Google Cloud Credentials") },
-            text = {
-                Column {
-                    Text(
-                        text = "Configure your Google Cloud OAuth 2.0 Web Client ID and optional YouTube Data v3 API Key.",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = inputClientId,
-                        onValueChange = { inputClientId = it },
-                        label = { Text("OAuth Web Client ID") },
-                        placeholder = { Text("xxx.apps.googleusercontent.com") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = inputApiKey,
-                        onValueChange = { inputApiKey = it },
-                        label = { Text("YouTube API Key (Optional)") },
-                        placeholder = { Text("AIzaSy...") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        if (inputClientId.isNotBlank()) {
-                            authManager.setWebClientId(inputClientId.trim())
-                        }
-                        if (inputApiKey.isNotBlank()) {
-                            authManager.saveCustomApiKey(inputApiKey.trim())
-                        }
-                        showConfigDialog = false
-                        authError = null
-                    }
-                ) {
-                    Text("Save & Apply")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showConfigDialog = false }) {
-                    Text("Cancel")
-                }
+                showGoogleSignInDialog = false
             }
         )
     }

@@ -141,18 +141,51 @@ class GoogleAuthManager(
         return AuthResult.Success(profile, token)
     }
 
-    suspend fun signOut(): Boolean = withContext(Dispatchers.IO) {
+    fun onGoogleWebLoginSuccess(
+        email: String,
+        displayName: String,
+        avatarUrl: String?,
+        cookies: String
+    ): AuthResult {
+        val id = "google_" + email.replace(Regex("[^a-zA-Z0-9]"), "_")
+        val cleanName = displayName.ifBlank { email.substringBefore("@") }
+        val profile = UserProfile(
+            id = id,
+            displayName = cleanName,
+            email = email,
+            avatarUrl = avatarUrl
+        )
+        secureStorage.saveUserProfile(
+            id = profile.id,
+            name = profile.displayName,
+            email = profile.email,
+            avatarUrl = profile.avatarUrl
+        )
+        secureStorage.saveAuthCookies(cookies)
+        val token = "google_web_session_" + generateSecureNonce()
+        secureStorage.saveTokens(
+            accessToken = token,
+            expiresInSeconds = 30 * 86400L // 30 days
+        )
+        return AuthResult.Success(profile, token)
+    }
+
+    suspend fun signOut(): Boolean = withContext(Dispatchers.Main) {
         try {
             credentialManager.clearCredentialState(ClearCredentialStateRequest())
-            secureStorage.clearAll()
-            true
-        } catch (e: Exception) {
-            false
-        }
+        } catch (_: Exception) {}
+        try {
+            val cookieManager = android.webkit.CookieManager.getInstance()
+            cookieManager.removeAllCookies(null)
+            cookieManager.flush()
+        } catch (_: Exception) {}
+        secureStorage.clearAll()
+        true
     }
 
     fun isUserLoggedIn(): Boolean = secureStorage.isLoggedIn()
     fun getCurrentUser(): UserProfile? = secureStorage.getUserProfile()
+    fun getAuthCookies(): String? = secureStorage.getAuthCookies()
     fun getCustomApiKey(): String? = secureStorage.getCustomApiKey()
     fun saveCustomApiKey(apiKey: String) = secureStorage.saveCustomApiKey(apiKey)
 }

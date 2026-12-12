@@ -1,8 +1,12 @@
 package com.puretube.app.core.player
 
 import android.content.Context
+import android.content.Intent
 import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
@@ -64,8 +68,15 @@ class ExoPlayerManager(
 
     private val dataSourceFactory = DefaultDataSource.Factory(context, httpDataSourceFactory)
 
+    private val audioAttributes = AudioAttributes.Builder()
+        .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+        .setUsage(C.USAGE_MEDIA)
+        .build()
+
     val player: ExoPlayer = ExoPlayer.Builder(context)
         .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+        .setAudioAttributes(audioAttributes, true)
+        .setHandleAudioBecomingNoisy(true)
         .build()
 
     private val _uiState = MutableStateFlow(PlayerUiState())
@@ -133,14 +144,14 @@ class ExoPlayerManager(
         this.activeYouTubePlayer = null
     }
 
-    fun loadVideoInYouTubePlayer(videoId: String) {
+    fun loadVideoInYouTubePlayer(videoId: String, startSeconds: Float = 0f) {
         if (_uiState.value.videoId != videoId) {
             _uiState.value = _uiState.value.copy(
                 videoId = videoId,
                 errorMessage = null,
                 isBuffering = true
             )
-            activeYouTubePlayer?.loadVideo(videoId, 0f)
+            activeYouTubePlayer?.loadVideo(videoId, startSeconds)
         }
     }
 
@@ -169,24 +180,43 @@ class ExoPlayerManager(
         title: String,
         streamUrl: String,
         qualities: List<VideoQuality> = emptyList(),
-        initialQuality: String = "1080p (FHD)"
+        initialQuality: String = "1080p (FHD)",
+        startPositionMillis: Long = 0L
     ) {
         _uiState.value = _uiState.value.copy(
             videoId = videoId,
             title = title,
             availableQualities = qualities,
             currentQuality = initialQuality,
+            currentPositionMillis = startPositionMillis,
             errorMessage = null,
             isBuffering = true
         )
 
         if (_uiState.value.playerEngineMode == PlayerEngineMode.YOUTUBE_PLAYER) {
-            activeYouTubePlayer?.loadVideo(videoId, 0f)
+            activeYouTubePlayer?.loadVideo(videoId, startPositionMillis / 1000f)
         } else {
-            val mediaItem = MediaItem.fromUri(streamUrl)
+            val metadata = MediaMetadata.Builder()
+                .setTitle(title)
+                .setDisplayTitle(title)
+                .build()
+            val mediaItem = MediaItem.Builder()
+                .setUri(streamUrl)
+                .setMediaMetadata(metadata)
+                .build()
             player.setMediaItem(mediaItem)
             player.prepare()
+            if (startPositionMillis > 0) {
+                player.seekTo(startPositionMillis)
+            }
             player.playWhenReady = true
+
+            try {
+                val serviceIntent = Intent(context, PureTubePlaybackService::class.java)
+                context.startService(serviceIntent)
+            } catch (e: Exception) {
+                // Background start limits on certain API levels
+            }
         }
     }
 

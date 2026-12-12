@@ -35,7 +35,14 @@ class SecureStorageManager(context: Context) {
         private const val KEY_USER_AVATAR = "sec_user_avatar"
         private const val KEY_CUSTOM_API_KEY = "sec_custom_api_key"
         private const val KEY_WEB_CLIENT_ID = "sec_web_client_id"
+        private const val KEY_AUTH_COOKIES = "sec_auth_cookies"
     }
+
+    fun saveAuthCookies(cookies: String) {
+        sharedPreferences.edit().putString(KEY_AUTH_COOKIES, cookies).apply()
+    }
+
+    fun getAuthCookies(): String? = sharedPreferences.getString(KEY_AUTH_COOKIES, null)
 
     fun saveWebClientId(clientId: String) {
         sharedPreferences.edit().putString(KEY_WEB_CLIENT_ID, clientId).apply()

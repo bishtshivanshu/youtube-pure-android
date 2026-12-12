@@ -26,6 +26,7 @@ class AuthInterceptorTest {
     @Before
     fun setUp() {
         interceptor = AuthInterceptor(secureStorage)
+        every { secureStorage.getAuthCookies() } returns null
         every { chain.proceed(capture(capturedRequest)) } answers {
             Response.Builder()
                 .request(capturedRequest.captured)
@@ -116,5 +117,40 @@ class AuthInterceptorTest {
 
         val queryParam = capturedRequest.captured.url.queryParameter("key")
         assertNull(queryParam)
+    }
+
+    @Test
+    fun `does not attach Authorization header when token is a local dummy token`() {
+        every { secureStorage.getAccessToken() } returns "sec_local_token_abc123"
+        every { secureStorage.getCustomApiKey() } returns null
+
+        val originalRequest = Request.Builder()
+            .url("https://www.youtube.com/youtubei/v1/browse")
+            .build()
+        every { chain.request() } returns originalRequest
+
+        interceptor.intercept(chain)
+
+        assertNull(capturedRequest.captured.header("Authorization"))
+    }
+
+    @Test
+    fun `attaches Cookie and SAPISIDHASH for youtube requests when auth cookies are present`() {
+        every { secureStorage.getAccessToken() } returns null
+        every { secureStorage.getCustomApiKey() } returns null
+        every { secureStorage.getAuthCookies() } returns "SAPISID=test_sapisid_value; SSID=test_ssid;"
+
+        val originalRequest = Request.Builder()
+            .url("https://www.youtube.com/youtubei/v1/browse")
+            .build()
+        every { chain.request() } returns originalRequest
+
+        interceptor.intercept(chain)
+
+        val authHeader = capturedRequest.captured.header("Authorization")
+        val cookieHeader = capturedRequest.captured.header("Cookie")
+        assertTrue(authHeader?.startsWith("SAPISIDHASH ") == true)
+        assertEquals("SAPISID=test_sapisid_value; SSID=test_ssid;", cookieHeader)
+        assertEquals("https://www.youtube.com", capturedRequest.captured.header("Origin"))
     }
 }

@@ -46,3 +46,17 @@ data class VideoQuality(
     val url: String,
     val mimeType: String = "video/mp4"
 )
+
+@Serializable
+data class CommentItem(
+    val id: String,
+    val videoId: String = "",
+    val authorName: String,
+    val authorAvatarUrl: String? = null,
+    val text: String,
+    val likeCountFormatted: String = "",
+    val publishedAtFormatted: String = "",
+    val replyCount: Int = 0,
+    val isLikedByViewer: Boolean = false
+)
+

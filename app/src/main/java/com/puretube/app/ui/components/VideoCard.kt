@@ -103,32 +103,20 @@ fun VideoCard(
                 .fillMaxWidth()
                 .padding(start = 12.dp, end = 4.dp, top = 10.dp)
         ) {
-            // Channel Avatar
-            if (!video.channelAvatarUrl.isNullOrBlank()) {
-                AsyncImage(
-                    model = video.channelAvatarUrl,
-                    contentDescription = video.channelTitle,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                )
+            // Channel Avatar (Always renders high-contrast channel logo)
+            val avatarModel = if (!video.channelAvatarUrl.isNullOrBlank()) {
+                video.channelAvatarUrl
             } else {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primaryContainer),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = video.channelTitle.take(1).uppercase(),
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        fontSize = 15.sp
-                    )
-                }
+                "https://ui-avatars.com/api/?name=${java.net.URLEncoder.encode(video.channelTitle.ifBlank { "Channel" }, "UTF-8")}&background=E53935&color=fff&bold=true&rounded=true"
             }
+            AsyncImage(
+                model = avatarModel,
+                contentDescription = video.channelTitle,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+            )
 
             Spacer(modifier = Modifier.width(12.dp))
 

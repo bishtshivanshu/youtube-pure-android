@@ -8,6 +8,7 @@ import com.puretube.app.data.db.SavedVideoDao
 import com.puretube.app.data.db.SavedVideoEntity
 import com.puretube.app.data.db.WatchHistoryDao
 import com.puretube.app.data.db.WatchHistoryEntity
+import com.puretube.app.domain.model.ChannelItem
 import com.puretube.app.domain.model.StreamInfo
 import com.puretube.app.domain.model.VideoItem
 import io.mockk.coEvery
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -29,6 +31,9 @@ class YouTubeRepositoryTest {
     private val database = mockk<PureTubeDatabase>()
     private val watchHistoryDao = mockk<WatchHistoryDao>(relaxed = true)
     private val savedVideoDao = mockk<SavedVideoDao>(relaxed = true)
+    private val videoInteractionDao = mockk<com.puretube.app.data.db.VideoInteractionDao>(relaxed = true)
+    private val subscriptionDao = mockk<com.puretube.app.data.db.SubscriptionDao>(relaxed = true)
+    private val searchHistoryDao = mockk<com.puretube.app.data.db.SearchHistoryDao>(relaxed = true)
     private val secureStorage = mockk<SecureStorageManager>(relaxed = true)
     private val shortsFilterEngine = ShortsFilterEngine()
 
@@ -38,6 +43,9 @@ class YouTubeRepositoryTest {
     fun setUp() {
         every { database.watchHistoryDao() } returns watchHistoryDao
         every { database.savedVideoDao() } returns savedVideoDao
+        every { database.videoInteractionDao() } returns videoInteractionDao
+        every { database.subscriptionDao() } returns subscriptionDao
+        every { database.searchHistoryDao() } returns searchHistoryDao
 
         repository = YouTubeRepositoryImpl(
             apiService = apiService,
@@ -72,7 +80,7 @@ class YouTubeRepositoryTest {
             VideoItem(id = "sub_2", title = "Quick Hack #shorts", channelId = "c2", channelTitle = "Tips", thumbnailUrl = "", durationSeconds = 15, durationFormatted = "0:15", isShort = true)
         )
 
-        coEvery { apiService.fetchHomeFeed() } returns mixedList
+        coEvery { apiService.fetchSubscriptionsFeed() } returns mixedList
 
         val result = repository.getSubscriptionsFeed().first()
 
@@ -169,5 +177,93 @@ class YouTubeRepositoryTest {
         val result = repository.isVideoSaved("save_1").first()
 
         assertTrue(result)
+    }
+
+    @Test
+    fun `getComments delegates to apiService`() = runBlocking {
+        val comments = listOf(
+            com.puretube.app.domain.model.CommentItem(
+                id = "c1",
+                authorName = "Alice",
+                text = "Great video!"
+            )
+        )
+        coEvery { apiService.fetchComments("v123") } returns comments
+
+        val result = repository.getComments("v123").first()
+
+        assertEquals(1, result.size)
+        assertEquals("Alice", result[0].authorName)
+    }
+
+    @Test
+    fun `setLiked updates interaction dao`() = runBlocking {
+        coEvery { videoInteractionDao.getInteraction("v1") } returns null
+
+        repository.setLiked("v1", true)
+
+        coVerify {
+            videoInteractionDao.insertOrUpdate(match {
+                it.videoId == "v1" && it.isLiked && !it.isDisliked
+            })
+        }
+    }
+
+    @Test
+    fun `toggleSubscription adds subscription when not already subscribed`() = runBlocking {
+        every { subscriptionDao.isSubscribed("ch_1") } returns flowOf(false)
+
+        repository.toggleSubscription("ch_1", "Tech Channel", "avatar.jpg")
+
+        coVerify {
+            subscriptionDao.insertOrUpdate(match {
+                it.channelId == "ch_1" && it.channelTitle == "Tech Channel" && it.isSubscribed
+            })
+        }
+    }
+
+    @Test
+    fun `updateWatchHistoryPosition calls dao update`() = runBlocking {
+        repository.updateWatchHistoryPosition("v1", 60000L, 120000L)
+
+        coVerify {
+            watchHistoryDao.updatePlaybackPosition("v1", 60000L, 120000L, any())
+        }
+    }
+
+    @Test
+    fun `syncUserData syncs subscribed channels and remote watch history into database`() = runBlocking {
+        val channels = listOf(
+            ChannelItem(id = "c1", title = "Channel 1", avatarUrl = "https://avatar1.jpg")
+        )
+        val history = listOf(
+            VideoItem(id = "h1", title = "History Video", channelId = "c1", channelTitle = "Channel 1", thumbnailUrl = "", durationSeconds = 300, durationFormatted = "5:00")
+        )
+
+        coEvery { apiService.fetchSubscribedChannels() } returns channels
+        coEvery { apiService.fetchRemoteWatchHistory() } returns history
+        coEvery { subscriptionDao.insertOrUpdate(any()) } returns Unit
+        coEvery { watchHistoryDao.insertOrUpdate(any()) } returns Unit
+
+        val result = repository.syncUserData()
+
+        assertTrue(result.isSuccess)
+        coVerify { subscriptionDao.insertOrUpdate(match { it.channelId == "c1" }) }
+        coVerify { watchHistoryDao.insertOrUpdate(match { it.videoId == "h1" }) }
+    }
+
+    @Test
+    fun `clearUserData clears all local database tables`() = runBlocking {
+        coEvery { watchHistoryDao.clearAll() } returns 1
+        coEvery { subscriptionDao.clearAll() } returns 1
+        coEvery { savedVideoDao.clearAll() } returns 1
+        coEvery { videoInteractionDao.clearAll() } returns 1
+
+        repository.clearUserData()
+
+        coVerify { watchHistoryDao.clearAll() }
+        coVerify { subscriptionDao.clearAll() }
+        coVerify { savedVideoDao.clearAll() }
+        coVerify { videoInteractionDao.clearAll() }
     }
 }

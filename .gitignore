@@ -17,3 +17,8 @@
 *.ap_
 *.aab
 /app/build
+
+# Release Keystores & Sensitive Properties
+*.jks
+*.keystore
+keystore.properties

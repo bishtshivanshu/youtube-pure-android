@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
@@ -44,6 +45,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import com.puretube.app.data.repository.YouTubeRepository
 import com.puretube.app.domain.model.VideoItem
 import com.puretube.app.ui.components.VideoCard
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -67,12 +70,14 @@ fun SearchScreen(
     onBackClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val coroutineScope = rememberCoroutineScope()
     var searchQuery by remember { mutableStateOf("") }
     var activeSearchQuery by remember { mutableStateOf("Android development") }
     var durationFilterLongOnly by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
 
     val searchResults by repository.searchVideos(activeSearchQuery).collectAsState(initial = emptyList())
+    val recentSearches by repository.getRecentSearches().collectAsState(initial = emptyList())
 
     val filteredResults = remember(searchResults, durationFilterLongOnly) {
         if (durationFilterLongOnly) {
@@ -165,6 +170,7 @@ fun SearchScreen(
                                     keyboardActions = KeyboardActions(onSearch = {
                                         if (searchQuery.isNotBlank()) {
                                             activeSearchQuery = searchQuery
+                                            coroutineScope.launch { repository.addSearchQuery(searchQuery) }
                                             focusManager.clearFocus()
                                         }
                                     })
@@ -198,6 +204,7 @@ fun SearchScreen(
                             .clickable {
                                 if (searchQuery.isNotBlank()) {
                                     activeSearchQuery = searchQuery
+                                    coroutineScope.launch { repository.addSearchQuery(searchQuery) }
                                     focusManager.clearFocus()
                                 }
                             }
@@ -222,6 +229,59 @@ fun SearchScreen(
                 .padding(innerPadding)
                 .background(MaterialTheme.colorScheme.background)
         ) {
+            // Recent Searches (if available)
+            if (recentSearches.isNotEmpty()) {
+                LazyRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    item {
+                        Icon(
+                            imageVector = Icons.Default.History,
+                            contentDescription = "Recent Searches",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    items(recentSearches.take(6)) { recentQuery ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.clickable {
+                                searchQuery = recentQuery
+                                activeSearchQuery = recentQuery
+                                coroutineScope.launch { repository.addSearchQuery(recentQuery) }
+                            }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = recentQuery,
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Icon(
+                                    imageVector = Icons.Default.Clear,
+                                    contentDescription = "Remove search",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                    modifier = Modifier
+                                        .size(12.dp)
+                                        .clickable {
+                                            coroutineScope.launch { repository.deleteSearchQuery(recentQuery) }
+                                        }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // Quick Filter & Category Chips
             LazyRow(
                 modifier = Modifier

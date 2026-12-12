@@ -199,4 +199,14 @@ class YouTubeApiServiceTest {
         assertTrue(streamInfo.qualities.any { it.label.contains("1080p") })
         assertTrue(streamInfo.qualities.any { it.label.contains("720p") })
     }
+
+    @Test
+    fun `fetchComments falls back to curated comments on network failure`() = runBlocking {
+        every { call.execute() } throws java.io.IOException("Offline")
+
+        val comments = apiService.fetchComments("vid_1")
+
+        assertTrue(comments.isNotEmpty())
+        assertEquals("Alex Rivera", comments[0].authorName)
+    }
 }
